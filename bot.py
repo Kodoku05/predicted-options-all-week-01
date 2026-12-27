@@ -233,6 +233,24 @@ class Bot:
             return qty, 0.0
         accepted = http_json(API + "/v1/orders", self.key, payload)
         order = accepted.get("order", accepted)
+        # Fills can land asynchronously (status "accepted" first,
+        # filled seconds later): poll the order until it fills or
+        # reaches a terminal state before trusting filled_qty.
+        for _ in range(20):
+            if float(order.get("filled_qty") or 0) > 0 or \
+                    order.get("status") in ("filled", "rejected",
+                                            "canceled", "expired"):
+                break
+            time.sleep(2)
+            try:
+                doc = http_json(API + "/v1/orders?limit=20", self.key)
+            except Exception as exc:
+                log(f"order poll failed: {exc}")
+                continue
+            for row in doc.get("items", []):
+                if row.get("client_order_id") == tag:
+                    order = row
+                    break
         filled = float(order.get("filled_qty") or 0)
         price = float(order.get("filled_avg_price")
                       or order.get("avg_fill_price") or 0)
